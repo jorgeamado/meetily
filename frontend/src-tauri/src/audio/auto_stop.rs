@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-use super::recording_commands::{self, RecordingArgs};
+use super::recording_commands::{self, RecordingArgs, StopOutcome};
 use super::RecordingState;
 use crate::notifications::commands::NotificationManagerState;
 use crate::notifications::types::{Notification, NotificationType};
@@ -178,23 +178,19 @@ async fn stop_forgotten_recording<R: Runtime>(
     session: &Arc<RecordingState>,
     silence_minutes: u32,
 ) {
-    // The user may have pressed Stop during the last poll interval
-    if !recording_commands::session_live(session) {
-        let _ = app.emit("recording-auto-stop-cancelled", ());
-        return;
-    }
-
     info!("[AUTO_STOP] No speech for {} min — stopping recording", silence_minutes);
     crate::tray::set_tray_state(app, crate::tray::RecordingState::Stopping);
 
-    let stop_result = recording_commands::stop_recording(
+    // Session-checked: does nothing if the user stopped (or restarted) meanwhile
+    let stop_result = recording_commands::stop_recording_for_session(
         app.clone(),
         RecordingArgs { save_path: String::new() },
+        Some(session),
     )
     .await;
 
     match stop_result {
-        Ok(()) => {
+        Ok(StopOutcome::Stopped) => {
             // Same hand-off as a tray stop: the frontend saves the meeting
             if let Err(e) = app.emit("recording-stop-complete", true) {
                 error!("[AUTO_STOP] Failed to emit recording-stop-complete: {}", e);
@@ -211,6 +207,11 @@ async fn stop_forgotten_recording<R: Runtime>(
                 ),
             )
             .await;
+        }
+        Ok(StopOutcome::AlreadyStopping) | Ok(StopOutcome::NotActive) => {
+            // Someone else is stopping it, or it already ended
+            let _ = app.emit("recording-auto-stop-cancelled", ());
+            crate::tray::update_tray_menu(app);
         }
         Err(e) => {
             error!("[AUTO_STOP] Failed to stop recording: {}", e);
