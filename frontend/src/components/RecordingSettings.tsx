@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Switch } from '@/components/ui/switch';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { FolderOpen } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { DeviceSelection, SelectedDevices } from '@/components/DeviceSelection';
@@ -14,7 +15,13 @@ export interface RecordingPreferences {
   file_format: string;
   preferred_mic_device: string | null;
   preferred_system_device: string | null;
+  auto_stop_enabled: boolean;
+  auto_stop_silence_minutes: number;
 }
+
+// Minutes of silence offered for auto-stop. Defaults mirror the Rust side
+// (audio/recording_preferences.rs).
+const AUTO_STOP_MINUTE_OPTIONS = [5, 10, 15, 30, 60];
 
 interface RecordingSettingsProps {
   onSave?: (preferences: RecordingPreferences) => void;
@@ -26,7 +33,9 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     auto_save: true,
     file_format: 'mp4',
     preferred_mic_device: null,
-    preferred_system_device: null
+    preferred_system_device: null,
+    auto_stop_enabled: true,
+    auto_stop_silence_minutes: 10
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -83,6 +92,24 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     });
   };
 
+  const handleAutoStopChange = async (
+    changes: Partial<Pick<RecordingPreferences, 'auto_stop_enabled' | 'auto_stop_silence_minutes'>>
+  ) => {
+    const newPreferences = { ...preferences, ...changes };
+    setPreferences(newPreferences);
+    await savePreferences(newPreferences, {
+      title: 'Auto-stop preference saved',
+      description: newPreferences.auto_stop_enabled
+        ? `Recording stops after ${newPreferences.auto_stop_silence_minutes} minutes without speech`
+        : 'Recordings will only stop when you stop them'
+    });
+
+    await Analytics.track('auto_stop_recording_changed', {
+      enabled: newPreferences.auto_stop_enabled.toString(),
+      silence_minutes: newPreferences.auto_stop_silence_minutes.toString()
+    });
+  };
+
   const handleDeviceChange = async (devices: SelectedDevices) => {
     const newPreferences = {
       ...preferences,
@@ -130,18 +157,25 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
     }
   };
 
-  const savePreferences = async (prefs: RecordingPreferences) => {
+  const savePreferences = async (
+    prefs: RecordingPreferences,
+    successToast?: { title: string; description: string }
+  ) => {
     setSaving(true);
     try {
       await invoke('set_recording_preferences', { preferences: prefs });
       onSave?.(prefs);
 
-      // Show success toast with device details
-      const micDevice = prefs.preferred_mic_device || 'Default';
-      const systemDevice = prefs.preferred_system_device || 'Default';
-      toast.success("Device preferences saved", {
-        description: `Microphone: ${micDevice}, System Audio: ${systemDevice}`
-      });
+      if (successToast) {
+        toast.success(successToast.title, { description: successToast.description });
+      } else {
+        // Show success toast with device details
+        const micDevice = prefs.preferred_mic_device || 'Default';
+        const systemDevice = prefs.preferred_system_device || 'Default';
+        toast.success("Device preferences saved", {
+          description: `Microphone: ${micDevice}, System Audio: ${systemDevice}`
+        });
+      }
     } catch (error) {
       console.error('Failed to save recording preferences:', error);
       toast.error("Failed to save device preferences", {
@@ -221,6 +255,47 @@ export function RecordingSettings({ onSave }: RecordingSettingsProps) {
           </div>
         </div>
       )}
+
+      {/* Auto-stop when the meeting is over */}
+      <div className="p-4 border rounded-lg space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex-1">
+            <div className="font-medium">Stop Recording After Silence</div>
+            <div className="text-sm text-gray-600">
+              Stop automatically when nobody has spoken for a while, in case you forget to stop after a meeting. You get a warning first.
+            </div>
+          </div>
+          <Switch
+            checked={preferences.auto_stop_enabled}
+            onCheckedChange={(enabled) => handleAutoStopChange({ auto_stop_enabled: enabled })}
+            disabled={saving}
+          />
+        </div>
+        {preferences.auto_stop_enabled && (
+          <div className="flex items-center justify-between">
+            <div className="text-sm text-gray-600">Stop after this long without speech</div>
+            <Select
+              value={String(preferences.auto_stop_silence_minutes)}
+              onValueChange={(value) => handleAutoStopChange({ auto_stop_silence_minutes: Number(value) })}
+              disabled={saving}
+            >
+              <SelectTrigger className="w-36">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {/* Keep a stored value that is not one of the presets selectable */}
+                {Array.from(new Set([...AUTO_STOP_MINUTE_OPTIONS, preferences.auto_stop_silence_minutes]))
+                  .sort((a, b) => a - b)
+                  .map((minutes) => (
+                    <SelectItem key={minutes} value={String(minutes)}>
+                      {minutes} minutes
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+      </div>
 
       {/* Recording Notification Toggle */}
       <div className="flex items-center justify-between p-4 border rounded-lg">

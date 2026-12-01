@@ -121,6 +121,10 @@ pub struct RecordingState {
     // Pause time tracking
     pause_start: Mutex<Option<Instant>>,
     total_pause_duration: Mutex<std::time::Duration>,
+
+    // Last time the pipeline heard meeting speech (or the user asked to keep
+    // recording). Read by the auto-stop watchdog (auto_stop.rs).
+    last_speech_activity: Mutex<Instant>,
 }
 
 impl RecordingState {
@@ -140,6 +144,7 @@ impl RecordingState {
             recording_start: Mutex::new(None),
             pause_start: Mutex::new(None),
             total_pause_duration: Mutex::new(std::time::Duration::ZERO),
+            last_speech_activity: Mutex::new(Instant::now()),
         })
     }
 
@@ -147,6 +152,8 @@ impl RecordingState {
     pub fn start_recording(&self) -> Result<()> {
         self.is_recording.store(true, Ordering::SeqCst);
         *self.recording_start.lock().unwrap() = Some(Instant::now());
+        // A recording that never hears speech still times out from its start.
+        self.mark_speech_activity();
         self.error_count.store(0, Ordering::SeqCst);
         self.recoverable_error_count.store(0, Ordering::SeqCst);
         *self.last_error.lock().unwrap() = None;
@@ -211,6 +218,16 @@ impl RecordingState {
 
     pub fn is_active(&self) -> bool {
         self.is_recording() && !self.is_paused()
+    }
+
+    /// Restart the auto-stop silence timer: the meeting is still going.
+    pub fn mark_speech_activity(&self) {
+        *self.last_speech_activity.lock().unwrap() = Instant::now();
+    }
+
+    /// How long the recording has gone without meeting speech.
+    pub fn time_since_speech_activity(&self) -> std::time::Duration {
+        self.last_speech_activity.lock().unwrap().elapsed()
     }
 
     // Device management
@@ -402,6 +419,7 @@ impl Default for RecordingState {
             recording_start: Mutex::new(None),
             pause_start: Mutex::new(None),
             total_pause_duration: Mutex::new(std::time::Duration::ZERO),
+            last_speech_activity: Mutex::new(Instant::now()),
         }
     }
 }

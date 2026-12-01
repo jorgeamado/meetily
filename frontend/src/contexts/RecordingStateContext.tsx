@@ -329,6 +329,63 @@ export function RecordingStateProvider({ children }: { children: React.ReactNode
   }, []);
 
   /**
+   * Auto-stop feedback. The Rust watchdog (audio/auto_stop.rs) stops a
+   * recording left running in silence; it warns first so the user can object.
+   * Mounted here so the toasts show on whichever page the user is on.
+   */
+  useEffect(() => {
+    const WARNING_TOAST_ID = 'recording-auto-stop-warning';
+    let cancelled = false;
+    const unlisteners: Array<() => void> = [];
+
+    const setup = async () => {
+      try {
+        const registrations = [
+          recordingService.onAutoStopWarning(({ seconds_remaining }) => {
+            toast.warning('Still in a meeting?', {
+              id: WARNING_TOAST_ID,
+              description: `No speech detected for a while. Recording will stop in ${seconds_remaining} seconds.`,
+              duration: (seconds_remaining + 30) * 1000,
+              action: {
+                label: 'Keep recording',
+                onClick: () => {
+                  recordingService.keepRecording().catch((e) =>
+                    console.error('[RecordingStateContext] keep_recording failed:', e)
+                  );
+                },
+              },
+            });
+          }),
+          recordingService.onAutoStopCancelled(() => {
+            toast.dismiss(WARNING_TOAST_ID);
+          }),
+          recordingService.onAutoStopped(({ silence_minutes }) => {
+            toast.dismiss(WARNING_TOAST_ID);
+            // Stays until dismissed: the user is probably away from the app
+            toast.info('Recording stopped automatically', {
+              description: `No speech was detected for ${silence_minutes} minutes. You can change this in Settings → Recordings.`,
+              duration: Infinity,
+            });
+          }),
+        ];
+        for (const registration of registrations) {
+          const unlisten = await registration;
+          if (cancelled) { unlisten(); } else { unlisteners.push(unlisten); }
+        }
+      } catch (e) {
+        console.error('[RecordingStateContext] Failed to set up auto-stop listeners:', e);
+      }
+    };
+
+    setup();
+
+    return () => {
+      cancelled = true;
+      unlisteners.forEach((unlisten) => unlisten());
+    };
+  }, []);
+
+  /**
    * Initial sync on mount - CRITICAL for fixing refresh desync bug
    * If backend is recording but UI state is false, this will correct it
    */

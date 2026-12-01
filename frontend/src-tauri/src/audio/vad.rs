@@ -114,6 +114,16 @@ impl ContinuousVadProcessor {
         Ok(completed_segments)
     }
 
+    /// Length of the speech segment that is still open, or 0 when not in speech.
+    /// Lets callers notice ongoing speech before the segment closes.
+    pub fn current_speech_ms(&self) -> f64 {
+        if !self.in_speech {
+            return 0.0;
+        }
+        self.processed_samples.saturating_sub(self.speech_start_sample) as f64 * 1000.0
+            / VAD_SAMPLE_RATE as f64
+    }
+
     /// Improved resampling from input sample rate to 16kHz with anti-aliasing
     /// Uses linear interpolation and basic low-pass filtering for better quality
     fn resample_to_16k(&self, samples: &[f32]) -> Result<Vec<f32>> {

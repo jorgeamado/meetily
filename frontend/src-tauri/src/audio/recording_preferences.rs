@@ -23,6 +23,20 @@ pub struct RecordingPreferences {
     #[cfg(target_os = "macos")]
     #[serde(default)]
     pub system_audio_backend: Option<String>,
+    /// Stop a recording on its own once nobody has spoken for
+    /// `auto_stop_silence_minutes` (see audio/auto_stop.rs)
+    #[serde(default = "default_auto_stop_enabled")]
+    pub auto_stop_enabled: bool,
+    #[serde(default = "default_auto_stop_silence_minutes")]
+    pub auto_stop_silence_minutes: u32,
+}
+
+fn default_auto_stop_enabled() -> bool {
+    true
+}
+
+fn default_auto_stop_silence_minutes() -> u32 {
+    super::auto_stop::DEFAULT_SILENCE_MINUTES
 }
 
 impl Default for RecordingPreferences {
@@ -35,6 +49,8 @@ impl Default for RecordingPreferences {
             preferred_system_device: None,
             #[cfg(target_os = "macos")]
             system_audio_backend: Some("coreaudio".to_string()),
+            auto_stop_enabled: default_auto_stop_enabled(),
+            auto_stop_silence_minutes: default_auto_stop_silence_minutes(),
         }
     }
 }
@@ -161,6 +177,12 @@ pub async fn save_recording_preferences<R: Runtime>(
         .map_err(|e| anyhow::anyhow!("Failed to save store to disk: {}", e))?;
 
     info!("Successfully persisted recording preferences to disk");
+
+    // Apply to a recording that is already running
+    super::auto_stop::configure(
+        preferences.auto_stop_enabled,
+        preferences.auto_stop_silence_minutes,
+    );
 
     // Save backend preference to global config
     #[cfg(target_os = "macos")]

@@ -905,6 +905,11 @@ impl AudioPipeline {
                                 self.process_for_transcription(&mixed_with_gain);
                             } else {
                                 self.skipped_transcription_samples += mixed_with_gain.len() as u64;
+                                // VAD is off with live transcription, so the auto-stop
+                                // timer falls back to signal level
+                                if super::auto_stop::window_is_audible(&mixed_with_gain) {
+                                    self.state.mark_speech_activity();
+                                }
                             }
 
                             // STEP 4: Send audio for recording as interleaved stereo:
@@ -956,6 +961,16 @@ impl AudioPipeline {
         let offset_ms = self.transcription_offset_ms();
         match self.vad_processor.process_audio(mixed_with_gain) {
             Ok(speech_segments) => {
+                // Keep the auto-stop silence timer fresh while people are talking,
+                // including during a segment that has not closed yet
+                let longest_speech_ms = speech_segments
+                    .iter()
+                    .map(|s| s.end_timestamp_ms - s.start_timestamp_ms)
+                    .fold(self.vad_processor.current_speech_ms(), f64::max);
+                if super::auto_stop::counts_as_meeting_speech(longest_speech_ms) {
+                    self.state.mark_speech_activity();
+                }
+
                 for segment in speech_segments {
                     let duration_ms = segment.end_timestamp_ms - segment.start_timestamp_ms;
 

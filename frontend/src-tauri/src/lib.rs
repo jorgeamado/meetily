@@ -669,6 +669,7 @@ pub fn run() {
             audio::recording_commands::pause_recording,
             audio::recording_commands::resume_recording,
             audio::recording_commands::is_recording_paused,
+            audio::auto_stop::keep_recording,
             // Live transcription toggle (CPU saver - recording continues)
             audio::recording_commands::set_live_transcription,
             audio::recording_commands::is_live_transcription_enabled,

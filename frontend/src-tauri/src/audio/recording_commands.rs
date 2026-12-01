@@ -59,13 +59,23 @@ fn recording_live() -> bool {
 /// that lock (e.g. inside a `RECORDING_MANAGER.lock()` scope) — the std Mutex
 /// is non-reentrant and it would self-deadlock. All current callers invoke it
 /// outside any held lock; keep it that way.
-fn session_live(s: &Arc<super::RecordingState>) -> bool {
+pub(super) fn session_live(s: &Arc<super::RecordingState>) -> bool {
     recording_live()
         && RECORDING_MANAGER
             .lock()
             .unwrap()
             .as_ref()
             .map_or(false, |m| Arc::ptr_eq(m.get_state(), s))
+}
+
+/// State of the recording in progress, if any. Locks `RECORDING_MANAGER` — same
+/// caveat as `session_live`.
+pub(super) fn current_session() -> Option<Arc<super::RecordingState>> {
+    RECORDING_MANAGER
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|m| m.get_state().clone())
 }
 
 /// RAII guard for the stop-tail flag. Sets `IS_RECORDING_STOPPING` true on
@@ -434,13 +444,16 @@ pub async fn start_recording_with_meeting_name<R: Runtime>(
 
     // Spawn background device event processor (mic-disconnect fallback).
     if let Some(receiver) = device_event_receiver {
-        spawn_device_event_processor(app.clone(), receiver, session);
+        spawn_device_event_processor(app.clone(), receiver, session.clone());
     }
 
     // Flip recording live + reset per-session flags (speech-detected latch,
     // mic-recovery budget). Shared with the other start path — see helper.
     finalize_recording_start();
     drop(engine_lifecycle_guard);
+
+    // Stop on our own if the recording is left running after the meeting
+    super::auto_stop::spawn_watchdog(app.clone(), session);
 
     // Start optimized parallel transcription task and store handle
     let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);
@@ -636,13 +649,16 @@ pub async fn start_recording_with_devices_and_meeting<R: Runtime>(
 
     // Spawn background device event processor (mic-disconnect fallback).
     if let Some(receiver) = device_event_receiver {
-        spawn_device_event_processor(app.clone(), receiver, session);
+        spawn_device_event_processor(app.clone(), receiver, session.clone());
     }
 
     // Flip recording live + reset per-session flags (speech-detected latch,
     // mic-recovery budget). Shared with the other start path — see helper.
     finalize_recording_start();
     drop(engine_lifecycle_guard);
+
+    // Stop on our own if the recording is left running after the meeting
+    super::auto_stop::spawn_watchdog(app.clone(), session);
 
     // Start optimized parallel transcription task and store handle
     let task_handle = transcription::start_transcription_task(app.clone(), transcription_receiver);

@@ -22,6 +22,11 @@ export interface RecordingStoppedPayload {
   meeting_name?: string;
 }
 
+export interface AutoStopWarningPayload {
+  seconds_remaining: number;
+  silence_minutes: number;
+}
+
 // Bound the start invoke: > ~40s Bluetooth mic cold-start and ~90s worst-case
 // Windows device enumeration, but still finite so a hung native start settles
 // the UI into ERROR instead of an eternal STARTING spinner.
@@ -126,6 +131,14 @@ export class RecordingService {
     return invoke('resume_recording');
   }
 
+  /**
+   * Dismiss the auto-stop warning: restarts the backend's silence timer
+   * @returns Promise<void>
+   */
+  async keepRecording(): Promise<void> {
+    return invoke('keep_recording');
+  }
+
   // Event Listeners
 
   /**
@@ -215,6 +228,42 @@ export class RecordingService {
   async onMicUnavailable(callback: () => void): Promise<UnlistenFn> {
     return listen('mic-unavailable', () => {
       callback();
+    });
+  }
+
+  /**
+   * Listen for recording-auto-stop-warning event (no speech for a while — the
+   * backend will stop the recording unless speech resumes or the user objects)
+   * @param callback - Function to call when the warning starts
+   * @returns Promise that resolves to unlisten function
+   */
+  async onAutoStopWarning(callback: (payload: AutoStopWarningPayload) => void): Promise<UnlistenFn> {
+    return listen<AutoStopWarningPayload>('recording-auto-stop-warning', (event) => {
+      callback(event.payload);
+    });
+  }
+
+  /**
+   * Listen for recording-auto-stop-cancelled event (the pending auto-stop was
+   * called off, or the recording ended some other way)
+   * @param callback - Function to call when the warning no longer applies
+   * @returns Promise that resolves to unlisten function
+   */
+  async onAutoStopCancelled(callback: () => void): Promise<UnlistenFn> {
+    return listen('recording-auto-stop-cancelled', () => {
+      callback();
+    });
+  }
+
+  /**
+   * Listen for recording-auto-stopped event (the backend stopped a recording
+   * that was left running in silence)
+   * @param callback - Function to call after the automatic stop
+   * @returns Promise that resolves to unlisten function
+   */
+  async onAutoStopped(callback: (payload: { silence_minutes: number }) => void): Promise<UnlistenFn> {
+    return listen<{ silence_minutes: number }>('recording-auto-stopped', (event) => {
+      callback(event.payload);
     });
   }
 
