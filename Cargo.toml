@@ -18,3 +18,11 @@ anyhow = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.32.0", features = ["full"] }
+
+# tauri-build 2.6.1 with a one-line fix: it located the target directory by
+# counting parents of OUT_DIR, which breaks under the build-dir layout cargo
+# 1.100 made the default (it then tries to delete build/llama-helper, a
+# directory). No fixed 2.x release exists yet (2.6.3 has the same code).
+# Remove this patch and third_party/tauri-build once one does.
+[patch.crates-io]
+tauri-build = { path = "third_party/tauri-build" }
